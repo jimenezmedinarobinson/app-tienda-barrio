@@ -36,6 +36,11 @@ jobs:
       - name: Instalar Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
+      - name: Crear icono de la app
+        run: |
+          python3 -c "import zlib, struct; w=h=512; raw=b''.join(b'\x00'+b'\x25\x63\xeb\xff'*w for _ in range(h)); chunk=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff); open('icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))"
+          cargo tauri icon icon.png
+
       - name: Construir instaladores
         run: cargo tauri build ${{ matrix.args }}
 
