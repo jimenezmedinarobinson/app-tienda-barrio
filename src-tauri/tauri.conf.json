@@ -1,1 +1,23 @@
+{
+  "$schema": "https://tauri.app",
+  "productName": "Tienda de Barrio",
+  "version": "1.0.0",
+  "identifier": "com.robsoft.tiendabarrio",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Tienda de Barrio",
+        "width": 1024,
+        "height": 768
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all"
+  }
+}
 
