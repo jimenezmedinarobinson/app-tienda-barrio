@@ -1,1 +1,566 @@
+      <div class="sep"></div>
+      <table>
+        <tr><td class="b">Subtotal</td><td class="r">${Util.money(r.subtotal)}</td></tr>
+        <tr><td>Descuentos</td><td class="r">-${Util.money(r.descuentos)}</td></tr>
+        <tr class="tot"><td class="b">TOTAL VENTAS</td><td class="r b">${Util.money(r.total)}</td></tr>
+      </table>
+      <div class="sep"></div>
+      <div class="b">DESGLOSE POR PAGO</div>
+      <table>${pagos || '<tr><td colspan="2" class="c">Sin datos</td></tr>'}</table>
+      <div class="sep"></div>
+      <div class="b">UTILIDAD</div>
+      <table>
+        <tr><td>Costo de mercancía</td><td class="r">-${Util.money(r.costoVentas)}</td></tr>
+        <tr><td>Utilidad bruta</td><td class="r">${Util.money(r.utilidadBruta)}</td></tr>
+        <tr><td>Gastos del día</td><td class="r">-${Util.money(r.gastosTotal)}</td></tr>
+        <tr class="tot"><td class="b">UTILIDAD NETA</td><td class="r b">${Util.money(r.utilidadNeta)}</td></tr>
+      </table>
+      ${gastos ? `<div class="sep"></div><div class="b">GASTOS</div><table>${gastos}</table>` : ''}
+      <div class="sep"></div>
+      <div class="b">EFECTIVO EN CAJA</div>
+      <table>
+        <tr><td>Base inicial</td><td class="r">${Util.money(caja.base)}</td></tr>
+        <tr><td>(+) Ventas efectivo</td><td class="r">${Util.money(caja.efectivoVentas)}</td></tr>
+        <tr><td>(+) Abonos efectivo</td><td class="r">${Util.money(caja.efectivoAbonos)}</td></tr>
+        <tr><td>(−) Gastos efectivo</td><td class="r">-${Util.money(caja.efectivoGastos)}</td></tr>
+        <tr class="tot"><td class="b">ESPERADO</td><td class="r b">${Util.money(caja.esperado)}</td></tr>
+      </table>
+      <div class="sep"></div>
+      <div class="b">CUENTAS POR COBRAR</div>
+      <table>
+        <tr><td>Fiado hoy</td><td class="r">${Util.money(r.fiadoHoy)}</td></tr>
+        <tr><td>Total pendiente</td><td class="r b">${Util.money(Clientes.totalFiado())}</td></tr>
+      </table>
+      <div class="sep"></div>
+      <div class="c small">Generado: ${new Date().toLocaleString('es-CO')}</div>
+      <div class="c small">Firma: ____________________</div>
+      </body></html>`;
+  }
 
+  function imprimirEnIframe(html) {
+    const ifr = document.createElement('iframe');
+    ifr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(ifr);
+    try {
+      const doc = ifr.contentWindow.document;
+      doc.open(); doc.write(html); doc.close();
+      setTimeout(() => {
+        ifr.contentWindow.focus();
+        ifr.contentWindow.print();
+        setTimeout(() => ifr.remove(), 1200);
+      }, 150);
+    } catch (e) {
+      ifr.remove();
+      Util.toast('No se pudo generar la impresión', 'error');
+    }
+  }
+
+  function imprimirRecibo(venta) {
+    if (!venta) { Util.toast('Venta no encontrada', 'error'); return; }
+    imprimirEnIframe(reciboHTML(venta));
+  }
+
+  function imprimirCierreZ() {
+    const ventas = Ventas.delDia();
+    if (!ventas.length) { Util.toast('No hay ventas hoy', 'warn'); return; }
+    const r = Reportes.calcular(ventas);
+    const caja = Caja.calcular();
+    imprimirEnIframe(cierreZHTML(Util.fechaLarga(), r, caja, DB.get().ajustes));
+  }
+
+  /* ------------------------------------------------------------------
+     MODALES
+     ------------------------------------------------------------------ */
+  function abrirModalProducto(id) {
+    const p = Productos.porId(id);
+    if (!p) return;
+    $('#e-id').value = p.id;
+    $('#e-nombre').value = p.nombre;
+    $('#e-precio').value = p.precio;
+    $('#e-costo').value = p.costo || '';
+    $('#e-stock').value = p.stock;
+    $('#e-categoria').value = p.categoria || '';
+    $('#modal-titulo').textContent = 'Editar · ' + p.nombre;
+    $('#modal').hidden = false;
+    setTimeout(() => $('#e-nombre').focus(), 60);
+  }
+  const cerrarModalProducto = () => { $('#modal').hidden = true; };
+
+  function abrirModalAbono(clienteId) {
+    const c = Clientes.porId(clienteId);
+    if (!c) return;
+    const saldo = Clientes.saldo(clienteId);
+    if (saldo <= 0) { Util.toast('Este cliente no tiene deuda pendiente', 'warn'); return; }
+    $('#abono-id').value = clienteId;
+    $('#abono-nombre').textContent = c.nombre;
+    $('#abono-saldo').textContent = Util.money(saldo);
+    $('#abono-monto').value = '';
+    $('#abono-monto').max = saldo;
+    $('#abono-metodo').value = 'Efectivo';
+    $('#modal-abono').hidden = false;
+    setTimeout(() => $('#abono-monto').focus(), 60);
+  }
+  const cerrarModalAbono = () => { $('#modal-abono').hidden = true; };
+
+  function abrirModalDetalle(clienteId) {
+    const c = Clientes.porId(clienteId);
+    if (!c) return;
+    $('#det-titulo').textContent = '👁 ' + c.nombre;
+
+    const deudas = Clientes.deudasDe(clienteId).slice().reverse();
+    const abonos = Clientes.abonosDe(clienteId).slice().reverse();
+    const saldo = Clientes.saldo(clienteId);
+
+    const movimientos = [
+      ...deudas.map(d => ({
+        tipo: 'fiado', fecha: d.fecha, monto: d.monto,
+        detalle: d.detalle || '—', dia: d.dia
+      })),
+      ...abonos.map(a => ({
+        tipo: 'abono', fecha: a.fecha, monto: -a.monto,
+        detalle: 'Abono · ' + a.metodo, dia: a.dia
+      }))
+    ].sort((x, y) => new Date(y.fecha) - new Date(x.fecha));
+
+    const html = `
+      <p class="muted" style="margin:0 0 12px">
+        ${c.telefono ? '📞 ' + esc(c.telefono) + ' · ' : ''}
+        ${c.nota ? '📝 ' + esc(c.nota) : ''}
+      </p>
+      <div class="caja-linea" style="border-top:0">
+        <span>Saldo actual</span>
+        <strong class="${saldo > 0 ? '' : ''}" style="color:${saldo > 0 ? '#f9a8d4' : (saldo < 0 ? '#a5b4fc' : '#6ee7b7')}">${Util.money(saldo)}</strong>
+      </div>
+      <div class="sep" style="border-top:1px dashed rgba(255,255,255,.16);margin:12px 0"></div>
+      <div class="card-head" style="margin-bottom:8px"><h2 style="font-size:.9rem">Historial de movimientos</h2></div>
+      ${movimientos.length ? movimientos.map(m => `
+        <div class="caja-linea">
+          <span>
+            ${m.tipo === 'fiado' ? '📝' : '💵'} ${m.dia}
+            <br><small class="muted">${esc(m.detalle)}</small>
+          </span>
+          <strong style="color:${m.monto > 0 ? '#f9a8d4' : '#6ee7b7'}">
+            ${m.monto > 0 ? '+' : ''}${Util.money(m.monto)}
+          </strong>
+        </div>`).join('') : '<p class="vacio" style="padding:14px 0">Sin movimientos registrados.</p>'}
+    `;
+    $('#det-contenido').innerHTML = html;
+    $('#modal-detalle').hidden = false;
+  }
+  const cerrarModalDetalle = () => { $('#modal-detalle').hidden = true; };
+
+  /* ------------------------------------------------------------------
+     AJUSTES / GLOBAL
+     ------------------------------------------------------------------ */
+  function renderAjustes() {
+    const a = DB.get().ajustes;
+    $('#a-umbral').value = a.umbralStock;
+    $('#a-base').value = a.baseCaja;
+  }
+
+  function renderTodo() {
+    renderPOS();
+    renderCarrito();
+    renderSelectCliente();
+    renderInventario();
+    renderClientes();
+    renderAjustes();
+    renderReporte();
+    renderHeader();
+  }
+
+  /* ==================================================================
+     EVENTOS
+     ================================================================== */
+  function conectarEventos() {
+
+    /* --- Pestañas --- */
+    $('#tabs').addEventListener('click', e => {
+      const btn = e.target.closest('.tab');
+      if (btn) cambiarVista(btn.dataset.vista);
+    });
+
+    /* --- Buscador POS --- */
+    $('#buscar-prod').addEventListener('input', Util.debounce(renderPOS, 140));
+
+    /* --- Click en producto --- */
+    $('#lista-productos').addEventListener('click', e => {
+      const btn = e.target.closest('[data-prod]');
+      if (!btn) return;
+      const res = Ventas.agregar(btn.dataset.prod);
+      if (!res.ok) { Util.toast(res.msg, 'warn'); return; }
+      renderPOS(); renderCarrito();
+    });
+
+    /* --- Carrito --- */
+    $('#carrito-items').addEventListener('click', e => {
+      const btn = e.target.closest('[data-acc]');
+      if (!btn) return;
+      const { acc, id } = btn.dataset;
+      if (acc === 'mas')   Ventas.cambiarCantidad(id, +1);
+      if (acc === 'menos') Ventas.cambiarCantidad(id, -1);
+      if (acc === 'del')   Ventas.quitar(id);
+      renderPOS(); renderCarrito();
+    });
+
+    $('#btn-vaciar').addEventListener('click', () => {
+      if (!Ventas.getCarrito().length) return;
+      Ventas.vaciar();
+      $('#inp-descuento').value = 0;
+      $('#inp-recibido').value = 0;
+      renderPOS(); renderCarrito();
+      Util.toast('Carrito vaciado', 'warn');
+    });
+
+    /* --- Descuento y recibido --- */
+    $('#inp-descuento').addEventListener('input', e => {
+      Ventas.setDescuento(e.target.value); actualizarTotales();
+    });
+    $('#inp-recibido').addEventListener('input', e => {
+      Ventas.setRecibido(e.target.value); actualizarTotales();
+    });
+
+    /* --- Cliente para fiado --- */
+    $('#sel-cliente').addEventListener('change', e => {
+      Ventas.setCliente(e.target.value);
+      actualizarTotales();
+    });
+
+    /* --- Método de pago --- */
+    $('#pago-opts').addEventListener('click', e => {
+      const btn = e.target.closest('.pago-opt');
+      if (!btn) return;
+      Ventas.setMetodo(btn.dataset.pago);
+      $$('.pago-opt').forEach(b => b.classList.toggle('activo', b === btn));
+      if (btn.dataset.pago === 'Fiado' && !Clientes.listar().length) {
+        Util.toast('Primero crea un cliente en la pestaña 👥', 'warn');
+      }
+      actualizarTotales();
+    });
+
+    /* --- Cobrar --- */
+    $('#btn-cobrar').addEventListener('click', () => {
+      if (!Ventas.getCarrito().length) { Util.toast('Agrega productos al carrito', 'warn'); return; }
+
+      if (Ventas.getMetodo() === 'Efectivo') {
+        const rec = Ventas.getRecibido();
+        const tot = Ventas.total();
+        if (rec > 0 && rec < tot) { Util.toast('El efectivo recibido es menor al total', 'error'); return; }
+      }
+
+      const res = Ventas.registrar();
+      if (!res.ok) { Util.toast(res.msg, 'error'); return; }
+      const venta = res.venta;
+
+      $('#inp-descuento').value = 0;
+      $('#inp-recibido').value = 0;
+      renderTodo();
+
+      Util.toast(
+        `Venta ${Util.money(venta.total)} · ${venta.metodo}` +
+        (venta.cambio ? ` · Cambio ${Util.money(venta.cambio)}` : '') +
+        (venta.metodo === 'Fiado' ? ' · Fiado' : ''),
+        'ok',
+        {
+          texto: 'Deshacer',
+          fn: () => { Ventas.anular(venta.id); Util.toast('Venta anulada', 'warn'); renderTodo(); }
+        }
+      );
+    });
+
+    /* --- Form producto --- */
+    $('#form-producto').addEventListener('submit', e => {
+      e.preventDefault();
+      const res = Productos.crear({
+        nombre: $('#p-nombre').value,
+        precio: $('#p-precio').value,
+        costo: $('#p-costo').value,
+        stock: $('#p-stock').value,
+        categoria: $('#p-categoria').value
+      });
+      if (!res.ok) { Util.toast(res.msg, 'error'); return; }
+      Util.toast('Producto agregado', 'ok');
+      e.target.reset();
+      $('#p-stock').value = 10;
+      renderTodo();
+    });
+
+    /* --- Ajustes --- */
+    $('#form-ajustes').addEventListener('submit', e => {
+      e.preventDefault();
+      const aj = DB.get().ajustes;
+      aj.umbralStock = Math.max(0, Math.round(Number($('#a-umbral').value) || 0));
+      aj.baseCaja    = Math.max(0, Math.round(Number($('#a-base').value) || 0));
+      DB.save();
+      Util.toast('Ajustes guardados', 'ok');
+      renderTodo();
+    });
+
+    /* --- Inventario: stock inline --- */
+    $('#tbody-productos').addEventListener('change', e => {
+      const inp = e.target.closest('[data-stock]');
+      if (!inp) return;
+      Productos.actualizarStock(inp.dataset.stock, inp.value);
+      renderPOS(); renderInventario();
+      Util.toast('Stock actualizado', 'ok');
+    });
+
+    $('#tbody-productos').addEventListener('click', e => {
+      const ed = e.target.closest('[data-editar]');
+      if (ed) { abrirModalProducto(ed.dataset.editar); return; }
+
+      const del = e.target.closest('[data-eliminar]');
+      if (del) {
+        const p = Productos.porId(del.dataset.eliminar);
+        if (!p) return;
+        if (!confirm(`¿Eliminar "${p.nombre}" del inventario?`)) return;
+        Productos.eliminar(p.id);
+        Util.toast('Producto eliminado', 'warn');
+        renderTodo();
+      }
+    });
+
+    /* --- Modal editar producto --- */
+    $('#modal-cerrar').addEventListener('click', cerrarModalProducto);
+    $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') cerrarModalProducto(); });
+
+    $('#form-editar').addEventListener('submit', e => {
+      e.preventDefault();
+      const res = Productos.actualizar($('#e-id').value, {
+        nombre: $('#e-nombre').value,
+        precio: $('#e-precio').value,
+        costo: $('#e-costo').value,
+        stock: $('#e-stock').value,
+        categoria: $('#e-categoria').value
+      });
+      if (!res.ok) { Util.toast(res.msg, 'error'); return; }
+      cerrarModalProducto();
+      Util.toast('Producto actualizado', 'ok');
+      renderTodo();
+    });
+
+    /* --- Form cliente --- */
+    $('#form-cliente').addEventListener('submit', e => {
+      e.preventDefault();
+      const res = Clientes.crear({
+        nombre: $('#c-nombre').value,
+        telefono: $('#c-telefono').value,
+        nota: $('#c-nota').value
+      });
+      if (!res.ok) { Util.toast(res.msg, 'error'); return; }
+      Util.toast('Cliente creado', 'ok');
+      e.target.reset();
+      renderTodo();
+    });
+
+    /* --- Buscador de clientes --- */
+    $('#buscar-cliente').addEventListener('input', Util.debounce(renderClientes, 140));
+
+    /* --- Tabla clientes --- */
+    $('#tbody-clientes').addEventListener('click', e => {
+      const ab = e.target.closest('[data-abonar]');
+      if (ab) { abrirModalAbono(ab.dataset.abonar); return; }
+
+      const det = e.target.closest('[data-detalle]');
+      if (det) { abrirModalDetalle(det.dataset.detalle); return; }
+
+      const del = e.target.closest('[data-eliminar-cliente]');
+      if (del) {
+        const c = Clientes.porId(del.dataset.eliminarCliente);
+        if (!c) return;
+        const saldo = Clientes.saldo(c.id);
+        const msg = saldo > 0
+          ? `⚠️ "${c.nombre}" tiene un saldo de ${Util.money(saldo)}.\n¿Eliminar de todas formas? Se perderá el historial.`
+          : `¿Eliminar a "${c.nombre}"?`;
+        if (!confirm(msg)) return;
+        Clientes.eliminar(c.id);
+        Util.toast('Cliente eliminado', 'warn');
+        renderTodo();
+      }
+    });
+
+    /* --- Modal abono --- */
+    $('#abono-cerrar').addEventListener('click', cerrarModalAbono);
+    $('#modal-abono').addEventListener('click', e => { if (e.target.id === 'modal-abono') cerrarModalAbono(); });
+
+    $('#form-abono').addEventListener('submit', e => {
+      e.preventDefault();
+      const id = $('#abono-id').value;
+      const monto = Number($('#abono-monto').value);
+      const saldo = Clientes.saldo(id);
+      if (monto > saldo) {
+        if (!confirm(`El abono (${Util.money(monto)}) es mayor al saldo (${Util.money(saldo)}). ¿Continuar?`)) return;
+      }
+      const res = Clientes.abonar(id, monto, $('#abono-metodo').value);
+      if (!res.ok) { Util.toast(res.msg, 'error'); return; }
+      cerrarModalAbono();
+      Util.toast('Abono registrado', 'ok');
+      renderTodo();
+    });
+
+    /* --- Modal detalle --- */
+    $('#det-cerrar').addEventListener('click', cerrarModalDetalle);
+    $('#modal-detalle').addEventListener('click', e => { if (e.target.id === 'modal-detalle') cerrarModalDetalle(); });
+
+    /* --- Gastos --- */
+    $('#form-gasto').addEventListener('submit', e => {
+      e.preventDefault();
+      const res = Gastos.crear({
+        concepto: $('#g-concepto').value,
+        monto: $('#g-monto').value,
+        metodo: $('#g-metodo').value
+      });
+      if (!res.ok) { Util.toast(res.msg, 'error'); return; }
+      Util.toast('Gasto registrado', 'ok');
+      e.target.reset();
+      renderReporte();
+    });
+
+    $('#lista-gastos').addEventListener('click', e => {
+      const btn = e.target.closest('[data-eliminar-gasto]');
+      if (!btn) return;
+      if (!confirm('¿Eliminar este gasto?')) return;
+      Gastos.eliminar(btn.dataset.eliminarGasto);
+      Util.toast('Gasto eliminado', 'warn');
+      renderReporte();
+    });
+
+    /* --- Buscador ventas --- */
+    $('#buscar-venta').addEventListener('input', Util.debounce(renderReporte, 180));
+
+    /* --- Tabla ventas: recibo / anular --- */
+    $('#tbody-ventas').addEventListener('click', e => {
+      const rec = e.target.closest('[data-recibo]');
+      if (rec) {
+        const v = DB.get().ventas.find(x => x.id === rec.dataset.recibo);
+        imprimirRecibo(v);
+        return;
+      }
+      const anu = e.target.closest('[data-anular]');
+      if (anu) {
+        if (!confirm('¿Anular esta venta? El stock será devuelto al inventario.')) return;
+        Ventas.anular(anu.dataset.anular);
+        Util.toast('Venta anulada y stock restaurado', 'warn');
+        renderTodo();
+      }
+    });
+
+    /* --- Imprimir reporte --- */
+    $('#btn-imprimir').addEventListener('click', () => {
+      cambiarVista('reporte');
+      setTimeout(() => window.print(), 150);
+    });
+
+    /* --- Cierre Z --- */
+    $('#btn-cierre-z').addEventListener('click', imprimirCierreZ);
+
+    /* --- CSV --- */
+    $('#btn-csv').addEventListener('click', () => {
+      const ventas = Ventas.delDia();
+      if (!ventas.length) { Util.toast('No hay ventas para exportar', 'warn'); return; }
+      const filas = [['Dia','Hora','Producto','Cantidad','Precio unit.','Subtotal','Desc. venta','Total venta','Metodo','Cliente']];
+      ventas.forEach(v => {
+        const cliente = v.clienteId ? (Clientes.porId(v.clienteId) || {}).nombre || '' : '';
+        v.items.forEach(i => {
+          filas.push([v.dia, Util.hora(v.fecha), i.nombre, i.cantidad, i.precio,
+                      i.precio * i.cantidad, v.descuento || 0, v.total, v.metodo, cliente]);
+        });
+      });
+      const csv = '\uFEFF' + filas.map(f => f.map(c => `"${String(c).replace(/"/g,'""')}"`).join(';')).join('\r\n');
+      Util.descargar(`reporte-ventas-${Util.hoy()}.csv`, csv, 'text/csv');
+      Util.toast('CSV descargado', 'ok');
+    });
+
+    /* --- Cerrar día --- */
+    $('#btn-cerrar-dia').addEventListener('click', () => {
+      const ventas = Ventas.delDia();
+      if (!ventas.length) { Util.toast('No hay ventas hoy', 'warn'); return; }
+      const r = Reportes.calcular(ventas);
+      const caja = Caja.calcular();
+      const ok = confirm(
+        `¿Cerrar el día?\n\n` +
+        `Total vendido: ${Util.money(r.total)}\n` +
+        `Descuentos: ${Util.money(r.descuentos)}\n` +
+        `Transacciones: ${r.transacciones}\n` +
+        `Utilidad neta: ${Util.money(r.utilidadNeta)}\n` +
+        `Efectivo esperado: ${Util.money(caja.esperado)}\n` +
+        `Fiado del día: ${Util.money(r.fiadoHoy)}\n\n` +
+        `El resumen se archivará y las ventas de hoy se limpiarán.\n` +
+        `(Inventario, clientes y deudas se conservan.)`
+      );
+      if (!ok) return;
+      const res = Ventas.cerrarDia();
+      if (res.ok) { Util.toast('Día cerrado. Resumen archivado.', 'ok'); renderTodo(); }
+    });
+
+    /* --- Respaldo --- */
+    $('#btn-exportar-json').addEventListener('click', () => {
+      Util.descargar(`respaldo-tienda-${Util.hoy()}.json`, DB.exportar());
+      Util.toast('Respaldo descargado', 'ok');
+    });
+    $('#btn-importar-json').addEventListener('click', () => $('#input-importar').click());
+    $('#input-importar').addEventListener('change', e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const lector = new FileReader();
+      lector.onload = () => {
+        let obj;
+        try { obj = JSON.parse(lector.result); }
+        catch { Util.toast('El archivo no es un JSON válido', 'error'); return; }
+        if (!confirm('Esto reemplazará TODOS los datos actuales. ¿Continuar?')) return;
+        const res = DB.importar(obj);
+        if (!res.ok) { Util.toast(res.msg, 'error'); return; }
+        Util.toast('Respaldo restaurado', 'ok');
+        renderTodo();
+      };
+      lector.readAsText(file);
+      e.target.value = '';
+    });
+    $('#btn-reset').addEventListener('click', () => {
+      if (!confirm('Se borrará TODO (productos, ventas, clientes, deudas, gastos) y se restaurarán los datos de ejemplo. ¿Continuar?')) return;
+      DB.reset();
+      Util.toast('Datos reiniciados', 'warn');
+      renderTodo();
+    });
+
+    /* --- Atajos de teclado --- */
+    document.addEventListener('keydown', e => {
+      const tag = document.activeElement.tagName;
+      const enInput = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
+
+      if (e.key === '/' && !enInput && $('#vista-ventas').classList.contains('activa')) {
+        e.preventDefault(); $('#buscar-prod').focus();
+      }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !enInput
+          && $('#vista-ventas').classList.contains('activa')) {
+        e.preventDefault(); $('#btn-cobrar').click();
+      }
+      if (e.key === 'Escape') {
+        if (!$('#modal').hidden) cerrarModalProducto();
+        if (!$('#modal-abono').hidden) cerrarModalAbono();
+        if (!$('#modal-detalle').hidden) cerrarModalDetalle();
+      }
+    });
+
+    /* --- Resize → redibujar --- */
+    window.addEventListener('resize', Util.debounce(() => {
+      if ($('#vista-reporte').classList.contains('activa')) renderReporte();
+    }, 220));
+  }
+
+  /* ------------------------------------------------------------------
+     ARRANQUE
+     ------------------------------------------------------------------ */
+  function iniciar() {
+    DB.init();
+    conectarEventos();
+    renderTodo();
+  }
+
+  return { iniciar, cambiarVista, renderTodo };
+})();
+
+document.addEventListener('DOMContentLoaded', UI.iniciar);
+</script>
+</body>
+</html>
